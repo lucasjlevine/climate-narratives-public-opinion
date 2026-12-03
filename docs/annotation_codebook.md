@@ -5,14 +5,15 @@
 **Unit of analysis:** MediaCloud **article title / headline only** (not full text).  
 **Sample:** 200 headlines, year-stratified with within-year outlet-diversity weights (`outputs/annotation_sample_200.csv`).  
 **Seed:** 42  
+**Annotators:** three independent coders (`annotator1_*` … `annotator3_*`), each labeling the full sample.
 
 ---
 
 ## 1. Purpose
 
-Human labels provide the construct-validity benchmark for dictionary framing scores and (optionally) for exploratory emotion / risk–opportunity classifications. Automated scores must **never** pre-fill annotation cells.
+Human labels provide the construct-validity benchmark for dictionary framing scores and (optionally) for exploratory emotion classifications. Automated scores must **never** pre-fill annotation cells.
 
-Annotators work **independently**. Adjudication happens only after both annotators finish.
+Annotators work **independently**. Adjudication happens only after all annotators finish.
 
 ---
 
@@ -57,6 +58,8 @@ Allowed labels:
 
 Mark emotional **language in the headline**, not inferred audience feelings.
 
+This human scheme is **not** identical to the NRC emotion lexicon used in exploratory corpus scoring (NRC: anger, anticipation, disgust, fear, joy, sadness, surprise, trust). Overlap is partial (`fear` / `anger` / `sadness`); `hope` and `urgency` are climate-headline constructs without direct NRC labels.
+
 ---
 
 ## 5. Tone (about climate issue presentation)
@@ -72,7 +75,9 @@ Mark emotional **language in the headline**, not inferred audience feelings.
 
 ## 6. Risk / opportunity / neutral
 
-This is a **separate** judgment from emotional tone:
+Optional field in the spreadsheet. **In the completed 200-headline round, annotators skipped `risk_opportunity_neutral`.** Do not treat empty risk/opportunity cells as `neutral`.
+
+If coded in a future round, use:
 
 | Label | Meaning in this project |
 |---|---|
@@ -80,25 +85,40 @@ This is a **separate** judgment from emotional tone:
 | `opportunity` | Headline emphasizes benefits, gains, upside of climate action or transition |
 | `neutral` | Neither; descriptive, procedural, or mixed without clear valence of risk/opportunity |
 
-Corporate ClimateBERT “risk/opportunity” labels are **not** the coding target here; use the definitions above for news headlines.
+Corporate ClimateBERT “risk/opportunity” labels are **not** the coding target here.
 
 ---
 
 ## 7. Workflow
 
-1. Annotator 1 completes all rows for fields `annotator1_*`.
-2. Annotator 2 completes `annotator2_*` without seeing Annotator 1.
-3. Compute Cohen’s κ on primary frame (and separately on tone / risk-opportunity).
-4. Adjudicate disagreements into `adjudicated_*`.
+1. Annotator 1 completes `annotator1_*` fields (except skipped risk/opportunity).
+2. Annotators 2 and 3 complete their columns independently without seeing other annotators.
+3. Compute agreement: **Fleiss’ κ** across three annotators (plus pairwise Cohen’s κ) on primary frame and tone.
+4. Adjudicate into `adjudicated_*`. **This round used automated majority vote** (see §8a); true ties are left blank for optional human review.
 5. Only then compare consensus labels to automated dictionaries / optional models.
 
 ---
 
 ## 8. Agreement statistics
 
-- **Two annotators:** Cohen’s kappa on primary frame; report percent agreement as well.
-- **Three+ annotators:** Fleiss’ kappa.
-- Interpret κ cautiously on imbalanced label distributions; show confusion matrices.
+- **Three annotators (this study):** Fleiss’ kappa on primary frame; report pairwise Cohen’s kappa and percent unanimous as well.
+- **Two annotators only:** Cohen’s kappa.
+- Interpret κ cautiously on imbalanced label distributions; show confusion / crosstabs.
+- Multi-label `emotional_language` strings make nominal κ harder to interpret; treat as exploratory.
+
+### 8a. Automated majority-vote adjudication (this round)
+
+Consensus labels were filled programmatically (`analysis.annotation.apply_majority_adjudication`), not in a live adjudication meeting:
+
+| Rule | Behavior |
+|---|---|
+| Unanimous or 2+ agreeing non-empty labels | Write that label to `adjudicated_*` |
+| Tie (no unique majority among filled labels) | Leave `adjudicated_*` blank; status `tie` in notes |
+| Only one annotator filled the field | Leave blank; status `insufficient` |
+| `risk_opportunity_neutral` | Never imputed (`skipped`) |
+| `emotional_language` | Labels normalized (case, comma spacing, token sort) before voting |
+
+`adjudication_notes` records `method=majority_vote` plus per-field status. Row-level summary: `outputs/annotation_adjudication_summary.csv`.
 
 ---
 
@@ -108,3 +128,4 @@ Corporate ClimateBERT “risk/opportunity” labels are **not** the coding targe
 - Do not treat MediaCloud missing years/outlets as “no coverage.”
 - Do not code `skepticism_denial` from the words “debate” or “skeptical” alone.
 - Do not equate impact coverage with anti-climate sentiment.
+- Do not impute skipped `risk_opportunity_neutral` values.

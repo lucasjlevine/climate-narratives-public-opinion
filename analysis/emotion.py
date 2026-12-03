@@ -29,8 +29,12 @@ NRC_EMOTIONS = (
     "trust",
 )
 
-# Primary exploratory set most relevant to climate news tone
-PRIMARY_EMOTIONS = ("fear", "anger", "trust", "anticipation", "sadness")
+# Plutchik / NRC polarity groupings for separate exploratory charts
+NEGATIVE_EMOTIONS = ("anger", "disgust", "fear", "sadness")
+POSITIVE_EMOTIONS = ("anticipation", "joy", "surprise", "trust")
+
+# Backward-compatible alias: full emotion set used in Section 6 plots
+PRIMARY_EMOTIONS = NRC_EMOTIONS
 
 
 @lru_cache(maxsize=1)

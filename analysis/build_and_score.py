@@ -16,7 +16,7 @@ if str(ROOT) not in sys.path:
     sys.path.insert(0, str(ROOT))
 
 from analysis.annotation import export_labeling_spreadsheet, stratified_headline_sample
-from analysis.emotion import PRIMARY_EMOTIONS, score_titles_emotions
+from analysis.emotion import NRC_EMOTIONS, score_titles_emotions
 from analysis.framing import attach_frame_scores
 from analysis.lexicons import FRAME_NAMES
 from analysis.paths import (
@@ -104,7 +104,7 @@ def main() -> None:
         emo_out.to_parquet(EMOTION_SCORES_PATH, index=False)
         log(f"Wrote {EMOTION_SCORES_PATH}")
         # quick prevalence check
-        for e in PRIMARY_EMOTIONS:
+        for e in NRC_EMOTIONS:
             log(f"  % headlines with NRC {e}: {100*emo_df[e].mean():.2f}")
 
     log(f"Drawing annotation sample (n={args.sample_n}, seed={RANDOM_SEED})...")
@@ -115,7 +115,27 @@ def main() -> None:
         year_min=args.year_min,
         year_max=args.year_max,
     )
-    export_labeling_spreadsheet(sample, ANNOTATION_SAMPLE_PATH)
+    # Never overwrite a filled annotation spreadsheet on rebuild.
+    if ANNOTATION_SAMPLE_PATH.exists():
+        existing = pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna("")
+        label_cols = [c for c in existing.columns if c.startswith("annotator")]
+        n_filled = int(
+            existing[label_cols]
+            .apply(lambda s: s.astype(str).str.strip().ne(""))
+            .any(axis=1)
+            .sum()
+        ) if label_cols else 0
+        if n_filled:
+            log(
+                f"Keeping existing {ANNOTATION_SAMPLE_PATH} "
+                f"({n_filled} rows with annotator labels; not overwritten)"
+            )
+        else:
+            export_labeling_spreadsheet(sample, ANNOTATION_SAMPLE_PATH)
+            log(f"Wrote empty labeling sheet {ANNOTATION_SAMPLE_PATH}")
+    else:
+        export_labeling_spreadsheet(sample, ANNOTATION_SAMPLE_PATH)
+        log(f"Wrote empty labeling sheet {ANNOTATION_SAMPLE_PATH}")
     weights.to_csv(OUTPUTS_DIR / "annotation_sample_design_weights.csv", index=False)
     design_dict = {
         "n_target": design.n_target,
@@ -134,7 +154,10 @@ def main() -> None:
     (OUTPUTS_DIR / "annotation_sample_design.json").write_text(
         json.dumps(design_dict, indent=2), encoding="utf-8"
     )
-    log(f"Wrote {ANNOTATION_SAMPLE_PATH} ({design.n_drawn} rows, {design.n_outlets_in_sample} outlets)")
+    log(
+        f"Annotation sample design: n={design.n_drawn}, "
+        f"outlets={design.n_outlets_in_sample}, path={ANNOTATION_SAMPLE_PATH}"
+    )
 
     meta = {
         "diagnostics": {k: (v if not hasattr(v, "item") else v) for k, v in diagnostics.items()},

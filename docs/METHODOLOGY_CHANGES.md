@@ -16,7 +16,7 @@ Prior materials preserved under `OLD/`.
 | ClimateBERT on title sample as Method C | **Excluded as primary**; suitability documented | Trained on corporate disclosure paragraphs; model card warns against sentences |
 | Dominant-frame from max hit rate | Multi-label presence + human **primary frame** | Headlines often mix cues; human primary frame is the construct of interest |
 | Weak archive composition checks | **Fixed outlet panel** (78 outlets present every year 2008–2025) + full corpus | MediaCloud source inventory changes; composition can fake trends |
-| Annotation described as stretch / single reader | **Required**: codebook first, n=200 stratified sample, dual annotation fields, κ | Construct validation is essential for dictionary methods |
+| Annotation described as stretch / single reader | **Required**: codebook first, n=200 stratified sample, three annotators, Fleiss’ κ (+ pairwise Cohen’s); risk/opportunity skipped; **majority-vote adjudication** (ties left blank) | Construct validation is essential for dictionary methods |
 | Agency treated via discuss + immediacy proxies without enough caution | Same items retained but **explicitly not called efficacy**; no composite agency index | CCAM lacks clean efficacy items |
 
 ## Preserved useful work

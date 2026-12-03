@@ -6,7 +6,7 @@ Revised academic NLP notebook linking **MediaCloud US climate news headlines (20
 
 1. Open [`climate_narratives_public_opinion.ipynb`](climate_narratives_public_opinion.ipynb) (project root; use the project `.venv`).
 2. Read [`docs/annotation_codebook.md`](docs/annotation_codebook.md) before labeling.
-3. Label [`outputs/annotation_sample_200.csv`](outputs/annotation_sample_200.csv) with two independent annotators.
+3. Label [`outputs/annotation_sample_200.csv`](outputs/annotation_sample_200.csv) with three independent annotators (done; majority-vote adjudication applied; ties left blank).
 4. See [`docs/METHODOLOGY_CHANGES.md`](docs/METHODOLOGY_CHANGES.md) and [`docs/REMAINING_TASKS.md`](docs/REMAINING_TASKS.md).
 
 Raw data inputs live under [`inputs/`](inputs/) (MediaCloud exports + CCAM). Prior exploratory code/artifacts remain under [`OLD/`](OLD/) and are not the primary path.
@@ -35,7 +35,7 @@ This rebuilds:
 | No VADER primary | Disaster lexicon ≠ anti-climate framing |
 | No BERTopic primary | Titles too short for defensible topics |
 | No ClimateBERT primary | Trained on corporate paragraphs; model card warns on sentences |
-| Dual human annotation required | Construct validation for dictionaries |
+| Triple human annotation required | Construct validation for dictionaries; Fleiss’ κ |
 
 ## MediaCloud query (all yearly exports)
 

@@ -67,7 +67,7 @@ We analyze **article titles only**. We do not scrape or score article bodies in 
 |---|---|---|
 | Custom 6-category frame lexicons (binary presence → % headlines) | RQ1 | Primary framing measure |
 | Fixed outlet panel vs full corpus | RQ1/RQ2 | Archive-composition robustness |
-| Human annotation (n=200) + codebook | RQ1 validation | Required; labels start empty |
+| Human annotation (n=200) + codebook | RQ1 validation | 3 annotators done; majority-vote adjudication; risk/opportunity skipped |
 | NRC emotion word presence | RQ1 | Exploratory tone; not reader emotion |
 | ClimateBERT | — | Documented and **excluded as primary** |
 | Topic modeling (BERTopic) | — | **Omitted** (headlines ≈ 10 tokens) |
@@ -134,13 +134,22 @@ from analysis.framing import (
     overlap_summary,
     prevalence_by,
 )
-from analysis.emotion import PRIMARY_EMOTIONS
+from analysis.emotion import (
+    NEGATIVE_EMOTIONS,
+    NRC_EMOTIONS,
+    POSITIVE_EMOTIONS,
+    PRIMARY_EMOTIONS,
+)
 from analysis.annotation import (
     ANNOTATION_FIELDS,
     PRIMARY_FRAME_LABELS,
+    annotation_agreement_report,
+    annotation_fill_summary,
+    apply_majority_adjudication,
     cohens_kappa,
     confusion_against_consensus,
     export_labeling_spreadsheet,
+    fleiss_kappa,
     stratified_headline_sample,
 )
 from analysis.ccam import (
@@ -324,7 +333,7 @@ cells.append(md("""
 ## 4. Human annotation and codebook
 
 ### Why this comes before trusting automated frames
-Dictionary methods are transparent but imperfect. Human labels define the constructs (primary frame, tone, risk/opportunity) against which automated scores are checked.
+Dictionary methods are transparent but imperfect. Human labels define the constructs (primary frame, tone) against which automated scores are checked. Risk/opportunity was an optional field and was **skipped** in this annotation round.
 
 **Codebook:** [`docs/annotation_codebook.md`](docs/annotation_codebook.md) — written to distinguish scientific uncertainty from denial, and impacts from negative sentiment, *before* model-assisted adjudication.
 
@@ -333,7 +342,9 @@ Dictionary methods are transparent but imperfect. Human labels define the constr
 - Stratified by year across 2008–2025
 - Within-year sampling weights proportional to `1/sqrt(outlet frequency)` for outlet diversity
 - Seed = 42
-- Annotation columns exported **empty** (no model predictions)
+- **Three independent annotators** each labeled the full sample
+- `risk_opportunity_neutral` skipped
+- Adjudication: **automated majority vote** into `adjudicated_*` (ties left blank); see codebook §8a
 """))
 
 cells.append(code("""
@@ -341,7 +352,7 @@ print("Codebook:", DOCS_DIR / "annotation_codebook.md")
 print("Primary frame label set:", PRIMARY_FRAME_LABELS)
 
 if ANNOTATION_SAMPLE_PATH.exists():
-    ann = pd.read_csv(ANNOTATION_SAMPLE_PATH)
+    ann = pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna("")
     print(f"Loaded existing sample: {ANNOTATION_SAMPLE_PATH} ({len(ann)} rows)")
 else:
     sample, design, weights = stratified_headline_sample(
@@ -355,39 +366,109 @@ else:
 print("Year allocation in sample:")
 display(ann.groupby("year").size().rename("n").reset_index())
 print(f"Outlets represented: {ann['outlet'].nunique()}")
-filled = (
-    ann[[c for c in ann.columns if c.startswith("annotator1_")]]
-    .astype(str)
-    .apply(lambda s: s.str.len() > 0)
-    .any()
-    .any()
+ann_cols = [c for c in ann.columns if c.startswith("annotator")]
+fill_by = {
+    f"A{i}": int(
+        ann[[c for c in ann_cols if c.startswith(f"annotator{i}_")]]
+        .astype(str)
+        .apply(lambda s: s.str.strip().ne(""))
+        .any(axis=1)
+        .sum()
+    )
+    for i in (1, 2, 3)
+    if any(c.startswith(f"annotator{i}_") for c in ann_cols)
+}
+print("Rows with any labels by annotator:", fill_by)
+print(
+    "Risk/opportunity non-empty:",
+    int(
+        ann[[c for c in ann.columns if c.endswith("risk_opportunity_neutral")]]
+        .astype(str)
+        .apply(lambda s: s.str.strip().ne(""))
+        .any(axis=1)
+        .sum()
+    ),
 )
-print("Annotator1 fields pre-filled?", bool(filled))
+print(
+    "Adjudicated primary non-empty:",
+    int(ann["adjudicated_primary_frame"].astype(str).str.strip().ne("").sum())
+    if "adjudicated_primary_frame" in ann.columns
+    else 0,
+)
 ann.head(3)
 """))
 
 cells.append(code("""
-def annotation_agreement_report(path=ANNOTATION_SAMPLE_PATH):
-    df = pd.read_csv(path)
-    k = cohens_kappa(df["annotator1_primary_frame"], df["annotator2_primary_frame"])
-    both = (
-        df["annotator1_primary_frame"].astype(str).str.len().gt(0)
-        & df["annotator2_primary_frame"].astype(str).str.len().gt(0)
-    )
-    print(f"Rows with both primary frames: {both.sum()} / {len(df)}")
-    if pd.isna(k):
-        print("Cohen's kappa: n/a (no paired labels yet)")
-        print("Manual task remaining: independent dual annotation + adjudication.")
-        return None
-    print(f"Cohen's kappa (primary frame): {k:.3f}")
-    ct = pd.crosstab(
-        df.loc[both, "annotator1_primary_frame"],
-        df.loc[both, "annotator2_primary_frame"],
-    )
-    display(ct)
-    return k
+fill = annotation_fill_summary(pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna(""))
+display(fill)
 
-annotation_agreement_report()
+report = annotation_agreement_report(pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna(""))
+for field, field_stats in report.items():
+    print(f"
+=== {field} ===")
+    print(
+        f"Rows with all 3 annotators filled: "
+        f"{field_stats['n_all_annotators_filled']} / {field_stats['n_rows']}"
+    )
+    print(f"Fill by annotator: {field_stats['fill_by_annotator']}")
+    fk = field_stats['fleiss_kappa']
+    pu = field_stats['percent_unanimous']
+    if pd.isna(fk):
+        print("Fleiss' kappa: n/a")
+    else:
+        print(f"Fleiss' kappa: {fk:.3f}")
+        print(f"Percent unanimous: {100 * pu:.1f}%")
+    for pair, meta in field_stats['pairwise_cohens_kappa'].items():
+        k = meta['kappa']
+        k_s = 'n/a' if pd.isna(k) else f"{k:.3f}"
+        print(f"  Cohen {pair}: {k_s} (n={meta['n']})")
+
+ann_live = pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna("")
+has_adj = ann_live['adjudicated_primary_frame'].astype(str).str.strip().ne('').sum()
+print(f"
+Adjudicated primary frames: {has_adj} / {len(ann_live)}")
+if has_adj == 0:
+    print("No adjudicated primary frames yet.")
+else:
+    print("Majority-vote adjudication present; primary-frame ties remain blank for optional review.")
+
+# Primary-frame pairwise crosstab (A1 vs A2) for inspection
+both12 = (
+    ann_live['annotator1_primary_frame'].astype(str).str.strip().ne('')
+    & ann_live['annotator2_primary_frame'].astype(str).str.strip().ne('')
+)
+ct = pd.crosstab(
+    ann_live.loc[both12, 'annotator1_primary_frame'],
+    ann_live.loc[both12, 'annotator2_primary_frame'],
+)
+print('
+Primary frame crosstab: annotator1 × annotator2')
+display(ct)
+
+# Majority-vote adjudication status (already applied to the CSV)
+summary_path = OUTPUTS_DIR / "annotation_adjudication_summary.csv"
+if summary_path.exists():
+    adj_sum = pd.read_csv(summary_path)
+    print("
+Adjudication status counts:")
+    display(adj_sum.drop(columns=["annotation_id"]).apply(lambda s: s.value_counts()).fillna(0).astype(int))
+else:
+    ann_adj, adj_sum = apply_majority_adjudication(ann_live)
+    ann_adj.to_csv(ANNOTATION_SAMPLE_PATH, index=False)
+    adj_sum.to_csv(summary_path, index=False)
+    print("Applied majority-vote adjudication and wrote summary.")
+    display(adj_sum.drop(columns=["annotation_id"]).apply(lambda s: s.value_counts()).fillna(0).astype(int))
+
+ann_final = pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna("")
+print(
+    "Adjudicated fills — "
+    f"primary={(ann_final['adjudicated_primary_frame'].str.strip()!='').sum()}, "
+    f"tone={(ann_final['adjudicated_tone'].str.strip()!='').sum()}, "
+    f"emotion={(ann_final['adjudicated_emotional_language'].str.strip()!='').sum()}, "
+    f"secondary={(ann_final['adjudicated_secondary_frame'].str.strip()!='').sum()}"
+)
+ties = ann_final[ann_final["adjudication_notes"].str.contains("primary_frame=tie", na=False)]
+print(f"Primary-frame ties left blank: {len(ties)}")
 """))
 
 cells.append(md("""
@@ -515,7 +596,7 @@ for cat in FRAME_NAMES:
 cells.append(md("""
 ## 6. Emotional language analysis (RQ1, exploratory)
 
-We use the **NRC Word-Emotion Association Lexicon** to mark whether a headline contains at least one word associated with each emotion, then plot the **percentage of headlines** with each emotion over time.
+We use the **NRC Word-Emotion Association Lexicon** to mark whether a headline contains at least one word associated with each emotion, then plot the **percentage of headlines** with each emotion over time. Charts cover all eight NRC emotions, then the positive set (anticipation, joy, surprise, trust) and negative set (anger, disgust, fear, sadness) separately.
 
 ### Interpretation limits
 - Lexical association is not actual reader emotion
@@ -550,11 +631,15 @@ else:
     ].merge(emos, on="id")
     emos.to_parquet(EMOTION_SCORES_PATH, index=False)
 
-emo_cols = list(PRIMARY_EMOTIONS)
+emo_cols = [e for e in NRC_EMOTIONS if e in emos.columns]
+pos_cols = [e for e in POSITIVE_EMOTIONS if e in emos.columns]
+neg_cols = [e for e in NEGATIVE_EMOTIONS if e in emos.columns]
+plot_cols = list(dict.fromkeys(emo_cols + pos_cols + neg_cols))
+
 annual_emo = emos.groupby("year", as_index=False).agg(
-    n=("id", "size"), **{e: (e, "mean") for e in emo_cols}
+    n=("id", "size"), **{e: (e, "mean") for e in plot_cols}
 )
-for e in emo_cols:
+for e in plot_cols:
     annual_emo[e] = 100 * annual_emo[e]
 
 fig, ax = plt.subplots(figsize=(11, 5))
@@ -563,9 +648,30 @@ for e in emo_cols:
 ax.set_ylabel("% of headlines with >=1 NRC word")
 ax.set_xlabel("Year")
 ax.set_title("Exploratory NRC emotion presence over time (full corpus)")
-ax.legend(ncols=3, fontsize=9)
+ax.legend(ncols=4, fontsize=9)
 plt.tight_layout()
 plt.show()
+
+fig, ax = plt.subplots(figsize=(11, 5))
+for e in pos_cols:
+    ax.plot(annual_emo["year"], annual_emo[e], marker="o", label=e)
+ax.set_ylabel("% of headlines with >=1 NRC word")
+ax.set_xlabel("Year")
+ax.set_title("Positive NRC emotions over time (full corpus)")
+ax.legend(ncols=2, fontsize=9)
+plt.tight_layout()
+plt.show()
+
+fig, ax = plt.subplots(figsize=(11, 5))
+for e in neg_cols:
+    ax.plot(annual_emo["year"], annual_emo[e], marker="o", label=e)
+ax.set_ylabel("% of headlines with >=1 NRC word")
+ax.set_xlabel("Year")
+ax.set_title("Negative NRC emotions over time (full corpus)")
+ax.legend(ncols=2, fontsize=9)
+plt.tight_layout()
+plt.show()
+
 annual_emo.to_csv(OUTPUTS_DIR / "nrc_prevalence_annual.csv", index=False)
 """))
 
@@ -586,7 +692,7 @@ print("for headlines.")
 print()
 print("Optional later step (after human adjudication): run the sentiment head on the 200")
 print("labeled titles only, then report precision / recall / F1 and a confusion matrix")
-print("against adjudicated_risk_opportunity_neutral. If agreement is poor, keep exclusion.")
+print("against adjudicated tone/frame labels if desired. Risk/opportunity was skipped by annotators; keep ClimateBERT excluded as primary.")
 """))
 
 cells.append(md("""
@@ -795,6 +901,8 @@ print(
     "Lagged comparisons: with ~30 overlapping waves, a single 1-wave lag exploratory "
     "check is defensible; richer distributed-lag models are not."
 )
+from scipy import stats
+
 lag = panel[["wave_date", "worry_high", "media_frame_politics"]].dropna().sort_values("wave_date").copy()
 lag["media_frame_politics_lag1"] = lag["media_frame_politics"].shift(1)
 sub = lag.dropna()
@@ -810,8 +918,9 @@ Comparisons implemented:
 1. Full corpus vs fixed outlet panel
 2. Primary vs alternative lexicon definitions
 3. Outlet composition / headline-length checks
-4. Automated vs human consensus (**pending labels**)
+4. Human adjudicated vs computational primary-frame mapping (confusion heatmap, distribution difference, lexicon recall)
 5. Primary vs broader MediaCloud query — **not available** (single query in exports)
+6. Climate-keyword title subset sensitivity
 
 Topic modeling remains omitted. ClimateBERT remains non-primary.
 """))
@@ -857,14 +966,15 @@ plt.show()
 """))
 
 cells.append(code("""
-ann2 = pd.read_csv(ANNOTATION_SAMPLE_PATH)
-has_adj = ann2["adjudicated_primary_frame"].astype(str).str.len().gt(0).sum()
+ann2 = pd.read_csv(ANNOTATION_SAMPLE_PATH, dtype=str).fillna("")
+has_adj = ann2["adjudicated_primary_frame"].astype(str).str.strip().ne("").sum()
 print(f"Adjudicated primary frames available: {has_adj} / {len(ann2)}")
+
 if has_adj:
     scored_sample = ann2.merge(frames[["id"] + frame_cols], on="id", how="left")
 
     def auto_primary(row):
-        hits = {n: row[f"frame_{n}"] for n in FRAME_NAMES}
+        hits = {n: int(row[f"frame_{n}"]) for n in FRAME_NAMES}
         if sum(hits.values()) == 0:
             return "none_unclear"
         if sum(hits.values()) > 1:
@@ -872,19 +982,100 @@ if has_adj:
         return max(hits, key=hits.get)
 
     scored_sample["auto_primary_simple"] = scored_sample.apply(auto_primary, axis=1)
-    mask = scored_sample["adjudicated_primary_frame"].astype(str).str.len() > 0
-    cm = confusion_against_consensus(
-        scored_sample.loc[mask, "adjudicated_primary_frame"],
-        scored_sample.loc[mask, "auto_primary_simple"],
-    )
+    mask = scored_sample["adjudicated_primary_frame"].astype(str).str.strip().ne("")
+    human = scored_sample.loc[mask, "adjudicated_primary_frame"].astype(str).str.strip()
+    auto = scored_sample.loc[mask, "auto_primary_simple"].astype(str).str.strip()
+
+    agree = (human == auto).mean()
+    print(f"Exact label agreement (human primary vs simple auto primary): {100 * agree:.1f}% on n={mask.sum()}")
+
+    # Shared label order for plots (human codebook + auto-only multi_auto)
+    label_order = [
+        "science",
+        "scientific_uncertainty",
+        "skepticism_denial",
+        "politics",
+        "economics",
+        "solutions",
+        "impacts",
+        "other",
+        "none_unclear",
+        "multi_auto",
+    ]
+    present = sorted(set(human) | set(auto), key=lambda x: label_order.index(x) if x in label_order else 99)
+    cm = confusion_against_consensus(human, auto, labels=present)
     display(cm)
-    fig, ax = plt.subplots(figsize=(8, 6))
-    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", ax=ax)
-    ax.set_title("Human adjudicated primary frame vs simple automated mapping")
+
+    # 1) Confusion heatmap (row-normalized %): how auto labels distribute for each human label
+    cm_pct = cm.div(cm.sum(axis=1).replace(0, np.nan), axis=0) * 100
+    fig, axes = plt.subplots(1, 2, figsize=(14, 5.5))
+    sns.heatmap(cm, annot=True, fmt="d", cmap="Blues", ax=axes[0], cbar=False)
+    axes[0].set_title("Counts: human adjudicated vs auto primary")
+    axes[0].set_xlabel("Computational (lexicon → single/multi/none)")
+    axes[0].set_ylabel("Human adjudicated primary")
+    sns.heatmap(cm_pct.fillna(0), annot=True, fmt=".0f", cmap="Blues", ax=axes[1], vmin=0, vmax=100)
+    axes[1].set_title("Row %: auto label given human label")
+    axes[1].set_xlabel("Computational")
+    axes[1].set_ylabel("")
     plt.tight_layout()
     plt.show()
+
+    # 2) Distribution difference: share of sample in each label
+    human_share = human.value_counts(normalize=True).reindex(present, fill_value=0) * 100
+    auto_share = auto.value_counts(normalize=True).reindex(present, fill_value=0) * 100
+    dist = pd.DataFrame({"human": human_share, "computational": auto_share})
+    dist["difference_pp"] = dist["computational"] - dist["human"]
+
+    x = np.arange(len(present))
+    width = 0.38
+    fig, axes = plt.subplots(2, 1, figsize=(11, 7), sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    axes[0].bar(x - width / 2, dist["human"], width, label="Human adjudicated", color="#3B6D8C")
+    axes[0].bar(x + width / 2, dist["computational"], width, label="Computational auto-primary", color="#C47B3A")
+    axes[0].set_ylabel("% of adjudicated sample")
+    axes[0].set_title("Human vs computational primary-frame distributions (annotation sample)")
+    axes[0].legend(frameon=False)
+    axes[0].set_xticks(x)
+    axes[0].set_xticklabels(present, rotation=35, ha="right")
+
+    colors = np.where(dist["difference_pp"] >= 0, "#C47B3A", "#3B6D8C")
+    axes[1].bar(x, dist["difference_pp"], color=colors)
+    axes[1].axhline(0, color="black", lw=0.8)
+    axes[1].set_ylabel("Auto − human (pp)")
+    axes[1].set_xlabel("Primary frame label")
+    axes[1].set_xticks(x)
+    axes[1].set_xticklabels(present, rotation=35, ha="right")
+    plt.tight_layout()
+    plt.show()
+    display(dist.round(1))
+    dist.to_csv(OUTPUTS_DIR / "human_vs_auto_primary_distribution.csv")
+
+    # 3) Lexicon hit rate among human labels for dictionary frames only
+    # (binary presence, not forced single-label auto_primary)
+    lex_frames = list(FRAME_NAMES)
+    rows = []
+    for lab in lex_frames:
+        sub = scored_sample.loc[mask & (human == lab)]
+        if len(sub) == 0:
+            continue
+        hit = 100 * sub[f"frame_{lab}"].astype(float).mean()
+        rows.append({"human_primary": lab, "n": len(sub), "lexicon_hit_rate_pct": hit})
+    hit_tbl = pd.DataFrame(rows)
+    if len(hit_tbl):
+        fig, ax = plt.subplots(figsize=(9, 4))
+        ax.bar(hit_tbl["human_primary"], hit_tbl["lexicon_hit_rate_pct"], color="#5B7C6A")
+        ax.set_ylim(0, 100)
+        ax.set_ylabel("% with matching lexicon hit")
+        ax.set_title("Dictionary recall by human primary frame (annotation sample)")
+        ax.set_xticks(range(len(hit_tbl)))
+        ax.set_xticklabels(hit_tbl["human_primary"], rotation=30, ha="right")
+        for _, r in hit_tbl.iterrows():
+            ax.text(r["human_primary"], r["lexicon_hit_rate_pct"] + 2, f"n={int(r['n'])}", ha="center", fontsize=8)
+        plt.tight_layout()
+        plt.show()
+        display(hit_tbl.round(1))
+        hit_tbl.to_csv(OUTPUTS_DIR / "human_vs_auto_lexicon_recall.csv", index=False)
 else:
-    print("Skipping human<->auto confusion matrix until adjudication is complete.")
+    print("Skipping human<->auto comparison until adjudication is complete.")
 
 print(
     "Broader vs primary query comparison: UNAVAILABLE "
